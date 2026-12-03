@@ -73,6 +73,27 @@ def test_settlement_from_demo_review():
     assert result["완료"] is False
 
 
+@pytest.mark.parametrize("include_first_half", [True, False])
+def test_second_half_uses_the_balance_before_its_first_transaction(include_first_half):
+    items = [{"date": "20260701", "지출": 100, "잔액": 800}]
+    opening_balance = 900
+    if include_first_half:
+        items.insert(0, {"date": "20260630", "지출": 100, "잔액": 900})
+        opening_balance = 1000
+
+    r = client.post("/api/settlement", json={
+        "통장": "부식비", "연도": 2026, "반기": "하반기",
+        "items": items, "시작잔액": opening_balance,
+    })
+
+    assert r.status_code == 200
+    result = r.json()
+    assert result["총괄"]["이월금"] == 900
+    assert result["합계"]["집행액"] == 100
+    assert result["검산"]["통장잔액"] == 800
+    assert result["완료"] is True
+
+
 def test_settlement_rejects_unknown_account():
     body = {"통장": "간식비", "연도": 2026, "반기": "상반기", "items": []}
     r = client.post("/api/settlement", json=body)

@@ -51,7 +51,7 @@ def settle(rows, account: str, year: int, half: str,
            opening_balance=None, decisions=None):
     """rows(문서 순서, 검토를 마친 거래)에서 반기 정산값을 계산한다.
 
-    opening_balance: None이면 통장에서 계산한다(_opening 참조).
+    opening_balance: 전체 거래 목록의 시작 잔액. 기간 앞 거래가 없을 때 사용한다.
     decisions: {rows의 인덱스: "수입" | "차감"} — 미정 입금에 대한 사람의 결정.
     """
     if account not in ACCOUNTS:
@@ -65,7 +65,10 @@ def settle(rows, account: str, year: int, half: str,
     indexed = list(enumerate(rows))
     before = [r for _, r in indexed if r["date"] < start]
     inside = [(i, r) for i, r in indexed if start <= r["date"] <= end]
-    opening = _opening(before, [r for _, r in inside]) if opening_balance is None else opening_balance
+    if before or opening_balance is None:
+        opening = _opening(before, [r for _, r in inside])
+    else:
+        opening = opening_balance
 
     monthly = {m: {"수입액": 0, "집행액": 0, "잔액": None} for m in months}
     totals = {SUBSIDY: 0, INTEREST: 0, "기타수입": 0, "집행액": 0}
