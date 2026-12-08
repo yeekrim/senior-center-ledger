@@ -26,8 +26,13 @@ async function readPhotos(files, onProgress){
   if(localLedger){
     try{
       return {data: await localLedger.readPhotos(files, onProgress)};
-    }catch(_){
-      return {error:'이 기기에서 사진을 읽지 못했습니다. 사진 파일과 연결 상태를 확인한 뒤 다시 시도해 주세요.'};
+    }catch(error){
+      if(localLedger.serverOcr){
+        return {error: error?.message || '서버에서 사진을 읽지 못했습니다.'};
+      }
+      return {error: error?.name === 'TimeoutError'
+        ? '사진 읽기 프로그램이 30초 안에 시작되지 않았어요. 페이지를 새로 고친 뒤 다시 시도해 주세요.'
+        : '이 기기에서 사진을 읽지 못했습니다. 사진 파일과 연결 상태를 확인한 뒤 다시 시도해 주세요.'};
     }
   }
   let res;
@@ -152,8 +157,8 @@ $('start').onclick = async () => {
   $('uploadError').hidden = true;
   const version = ++readingVersion;
   enterReading(shots.length);
-  const {data, error} = await readPhotos(shots, (done, total) => {
-    if(version === readingVersion) 진행표시(done, total);
+  const {data, error} = await readPhotos(shots, (done, total, message) => {
+    if(version === readingVersion) 진행표시(done, total, message);
   });
   if(version !== readingVersion) return;
   const 실패 = error || (!data.items.length &&
@@ -165,7 +170,8 @@ $('start').onclick = async () => {
     return;
   }
   DATA = data;
-  playPrinter();
+  if(localLedger) finishReading();
+  else playPrinter();
 };
 function clearShotPreviews(){
   $('shots').querySelectorAll('img').forEach(img => URL.revokeObjectURL(img.src));
@@ -197,10 +203,10 @@ function enterReading(count){
     <div class="progress" aria-hidden="true"><i id="readBar"></i></div></div>`;
 }
 // OCR 엔진이 알려 준 진행 상황을 보여준다. 다 읽은 장수만 세므로 첫 장이 끝나기 전에는 0장이다.
-function 진행표시(읽음, 전체){
+function 진행표시(읽음, 전체, 메시지){
   const p = $('readProgress'), bar = $('readBar');
   if(!p || !bar) return;
-  p.textContent = 읽음 < 전체 ? `사진 ${전체}장 중 ${읽음}장 읽었어요…` : `사진 ${전체}장을 다 읽었어요. 정리하는 중이에요…`;
+  p.textContent = 메시지 ?? (읽음 < 전체 ? `사진 ${전체}장 중 ${읽음}장 읽었어요…` : `사진 ${전체}장을 다 읽었어요. 정리하는 중이에요…`);
   bar.style.width = `${Math.round(읽음 / 전체 * 100)}%`;
 }
 // 서버 결과(DATA)를 받은 뒤 한 줄씩 찍어 보여주고 검토 화면으로 넘어간다.

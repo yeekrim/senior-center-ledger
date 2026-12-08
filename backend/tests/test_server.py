@@ -187,3 +187,31 @@ def test_accounts_come_from_one_place():
     body = client.get("/api/accounts").json()
     assert [a["id"] for a in body] == list(ACCOUNTS)
     assert all(a["이름"] for a in body)
+
+
+def test_ocr_words_returns_recognition_without_settlement(monkeypatch):
+    field = {"inferText": "20260101", "boundingPoly": {"vertices": [{"x": 1, "y": 2}]}}
+    words = {"images": [{"fields": [field]}]}
+
+    def recognize(photo, original):
+        assert photo == b"synthetic photo"
+        assert original is True
+        return words
+
+    monkeypatch.setattr(server, "_recognize_words", recognize)
+    response = client.post("/api/ocr-words?original=true", content=b"synthetic photo",
+                           headers={"content-type": "image/png"})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == words
+
+
+@pytest.mark.parametrize(("content_type", "photo", "status"), [
+    ("application/json", b"x", 415),
+    ("image/png", b"", 400),
+    ("image/png", b"12345", 413),
+])
+def test_ocr_words_rejects_invalid_uploads(monkeypatch, content_type, photo, status):
+    monkeypatch.setattr(server, "MAX_OCR_PHOTO_BYTES", 4)
+    response = client.post("/api/ocr-words", content=photo, headers={"content-type": content_type})
+    assert response.status_code == status

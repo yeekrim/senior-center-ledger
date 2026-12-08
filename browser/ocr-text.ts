@@ -17,22 +17,30 @@ export function normalizeLine(line: string): string {
     .replace(/^(\d{8})\s*[|/)\]}(\[{!]*\s*(\d{2})\s*([가-힣])/, '$1 $2$3')
     .replace(/[#*wW"'\x60](?=\s*[\dOoDIl])/g, '₩')
     .replace(/^(\d{8} )₩(?=\d[가-힣](\s|$))/, '$1#')
-    .replace(/(?<=[\dOoDIl])\s*,\s*(?=[\dOoDIl])/g, ',')
+    .replace(/\s*,\s*(?=[\dOoDIl])/g, (match, offset, text) =>
+      offset > 0 && /[\dOoDIl]/.test(text[offset - 1]) ? ',' : match)
     .replace(/₩[\dOoDIl,]+|[\dOoDIl]+,[\dOoDIl,]+/g, digits)
-    .replace(/(?<![\d,₩])\d(\d{3},\d{3})/g, '₩$1')
-    .replace(/(?<![\d,])(₩?\d{1,3}(?:,\d{3})+)\d(?![\d,])/g, '$1');
+    .replace(/\d(\d{3},\d{3})/g, (match, amount, offset, text) =>
+      offset > 0 && /[\d,₩]/.test(text[offset - 1]) ? match : '₩' + amount)
+    .replace(/(₩?\d{1,3}(?:,\d{3})+)\d(?![\d,])/g, (match, amount, offset, text) =>
+      offset > 0 && /[\d,]/.test(text[offset - 1]) ? match : amount);
 }
 
 const isAmount = (token: string) => /^₩?(?:\d{1,3}(?:[,.]\d{3})*|\d+)원?$/.test(token);
 export function parseLine(line: string): Row | null {
   const tokens = line
-    .replace(/(?<=\d)[|)\]](?=\s|$)/g, '')
+    .replace(/(\d)[|)\]](?=\s|$)/g, '$1')
     .replace(/(₩[\d,.]+원?)(?=[(\[|)\]])/g, '$1 ')
-    .replace(/(₩[\d,.]+원?|(?<![\d,])\d{1,3}(?:,\d{3})+)(?=[가-힣])/g, '$1 ')
-    .replace(/(?<=[가-힣])(?=₩\d)/g, ' ')
+    .replace(/(?:₩[\d,.]+원?|\d{1,3}(?:,\d{3})+)(?=[가-힣])/g, (match, offset, text) => {
+      const previous = offset ? text[offset - 1] : '';
+      const next = text[offset + match.length] ?? '';
+      return /[가-힣]/.test(next) && (match.startsWith('₩') || !/[\d,]/.test(previous))
+        ? match + ' ' : match;
+    })
+    .replace(/([가-힣])(?=₩\d)/g, '$1 ')
     .trim().split(/\s+/u);
   if (tokens.length < 4 || !/^\d{8}$/.test(tokens[0])) return null;
-  const last = tokens.at(-1)!;
+  const last = lastOf(tokens)!;
   if (isAmount(last) && /[₩,]/.test(last)) tokens.push('');
   const [date, 적요, ...rest] = tokens;
   const [잔액, 거래점] = rest.splice(-2);
@@ -49,6 +57,8 @@ export function parseLine(line: string): Row | null {
 export function parseLines(lines: string[]): Row[] {
   return lines.map(line => parseLine(normalizeLine(line))).filter(row => row !== null);
 }
+
+const lastOf = <T>(items: T[]) => items[items.length - 1];
 
 export type Word = { text: string; bbox: { x0: number; y0: number; x1: number; y1: number } };
 type Token = { text: string; left: number; top: number; height: number; x: number; y: number };
@@ -68,8 +78,8 @@ function adjacentGroups(tokens: Token[]) {
   const tolerance = Math.max(4, 0.6 * heights[Math.floor(heights.length / 2)]);
   const groups: Token[][] = [];
   for (const token of [...tokens].sort((a, b) => a.top - b.top)) {
-    const group = groups.at(-1);
-    if (group && token.top - group.at(-1)!.top <= tolerance) group.push(token);
+    const group = lastOf(groups);
+    if (group && token.top - lastOf(group)!.top <= tolerance) group.push(token);
     else groups.push([token]);
   }
   return groups;
@@ -82,7 +92,7 @@ function pageGroups(anchors: Token[]) {
   const pages: Token[][] = [[anchors[0]]];
   distances.forEach((height, index) => {
     if (height > usual * 2.5) pages.push([]);
-    pages.at(-1)!.push(anchors[index + 1]);
+    lastOf(pages)!.push(anchors[index + 1]);
   });
   return pages;
 }
@@ -131,7 +141,7 @@ export function wordsToLines(words: Word[]) {
   const anchors: Token[] = [];
   for (const token of possible.sort(byY)) {
     if (Math.abs(token.left - column) > width * 0.15) continue;
-    if (!anchors.length || token.y - anchors.at(-1)!.y >= rowHeight * 0.5) anchors.push(token);
+    if (!anchors.length || token.y - lastOf(anchors)!.y >= rowHeight * 0.5) anchors.push(token);
   }
   if (anchors.length < 2) return adjacentGroups(tokens).map(join);
 
@@ -139,8 +149,8 @@ export function wordsToLines(words: Word[]) {
   const leftovers: Token[] = [];
   const pages = pageGroups(anchors);
   pages.forEach((page, i) => {
-    const top = i ? (pages[i - 1].at(-1)!.y + page[0].y) / 2 : -Infinity;
-    const bottom = i + 1 < pages.length ? (page.at(-1)!.y + pages[i + 1][0].y) / 2 : Infinity;
+    const top = i ? (lastOf(pages[i - 1])!.y + page[0].y) / 2 : -Infinity;
+    const bottom = i + 1 < pages.length ? (lastOf(page)!.y + pages[i + 1][0].y) / 2 : Infinity;
     const mine = tokens.filter(token => top <= token.y && token.y < bottom);
     const reach = (page.length > 1 ? median(gaps(page)) : rowHeight * 1.5) * 0.5;
     const slope = bestSlope(mine, page, reach);
