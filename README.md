@@ -1,5 +1,7 @@
 **日本語** | [한국어](README.ko.md)
 
+For the static web app that runs OCR and settlement on the user’s device, see the [browser build instructions](browser/README.md).
+
 # 敬老堂 通帳整理アシスタント
 
 敬老堂（韓国の地域の高齢者向け集会所）の通帳を撮影すると、残高が合っているかを一行ずつ検算したうえで、**区役所に提出する補助金精算報告書に書き写す数字**を示すWebアプリです。報告書はご本人が手で書き、このアプリは各欄に入る数字を正しく揃えることだけを担います。
@@ -65,14 +67,13 @@ pip install easyocr            # 実際の写真を読むときだけ必要（�
 uvicorn server:app --reload
 ```
 
-ブラウザで <http://127.0.0.1:8000> を開きます。写真がなくても **사진 없이 둘러보기**（写真なしで見てみる）でデモデータを確認できます。画面は韓国語です。
+ブラウザで <http://127.0.0.1:8000> を開きます。画面は韓国語です。
 
 ### API
 
 | リクエスト | 内容 |
 |---|---|
 | `GET /api/accounts` | 通帳の種類と報告書に書く名前（画面の通帳選択ボタン） |
-| `GET /api/review` | デモの確認データ |
 | `POST /api/jobs` | 通帳の写真（複数枚）を預けて、ジョブ番号をすぐ受け取る（画面はこの方式） |
 | `GET /api/jobs/{id}` | 進み具合（何枚読んだか）、終われば確認結果 |
 | `POST /api/review` | 同じ処理を1回のリクエスト内で最後まで（スクリプト・テスト用） |

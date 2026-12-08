@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>通帳精算の実行速度比較</title>
+<style>
+  body { font: 1.375rem/1.5 system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 48rem; }
+  h1 { font-size: 2rem; }
+  button { font: inherit; min-height: 64px; margin: .25rem 0; padding: .5rem 1rem; }
+  section { border-top: 1px solid #888; margin-top: 1rem; }
+  pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<main>
+  <h1>通帳精算の実行速度比較</h1>
+  <p>同じ合成データで精算を実行します。初めて押したときは読み込み時間、2回目以降は再計算時間を確認できます。</p>
+  <section>
+    <h2>Pyodide</h2>
+    <button id="python" type="button">Pyodideで試す</button>
+    <pre id="python-result" role="status"></pre>
+  </section>
+  <section>
+    <h2>TypeScript</h2>
+    <button id="settlement" type="button">TypeScriptで試す</button>
+    <pre id="settlement-result" role="status"></pre>
+  </section>
+</main>
+<script type="module" src="./app.js"></script>
+</html>
