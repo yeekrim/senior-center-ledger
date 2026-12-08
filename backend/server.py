@@ -21,12 +21,16 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Lock
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
-from ocr.easyocr_client import warm_up
+from ocr.easyocr_client import call_easyocr, warm_up
+from ocr.preprocess import shrink
 import jobs
 from ocr.pipeline import ENGINES
 from reading import read_page
@@ -36,7 +40,12 @@ from passbook.review import review_transactions
 from passbook.classify import ACCOUNTS
 from passbook.settlement import settle
 
-FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
+ROOT = Path(__file__).resolve().parent.parent
+FRONTEND = ROOT / "frontend"
+BROWSER_DIST = ROOT / "browser" / "dist"
+MAX_OCR_PHOTO_BYTES = 20 * 1024 * 1024
+OCR_PREVIEW_LONG_SIDE = 1400
+_ocr_lock = Lock()
 
 log = logging.getLogger("ledger")
 if not log.handlers:                       # uvicorn은 앱 로거를 설정하지 않으므로 직접 붙인다
@@ -80,6 +89,41 @@ def app_js():
 def accounts():
     """통장 종류와 보고서에 적는 이름. 화면은 이 목록으로 통장 고르기 버튼을 그린다."""
     return [{"id": key, "이름": info["이름"]} for key, info in ACCOUNTS.items()]
+
+
+@app.get("/hybrid/")
+def hybrid_index():
+    """서버 OCR과 기기 내 정산을 조합한 화면."""
+    return FileResponse(BROWSER_DIST / "hybrid.html")
+
+
+app.mount("/hybrid", StaticFiles(directory=BROWSER_DIST, check_dir=False), name="hybrid")
+
+
+def _recognize_words(photo: bytes, original: bool) -> dict:
+    if not original:
+        photo = shrink(photo, OCR_PREVIEW_LONG_SIDE)
+    with _ocr_lock:
+        return call_easyocr(photo, gpu=(None if original else OCR_PREVIEW_LONG_SIDE) in GPU_SIZES)
+
+
+@app.post("/api/ocr-words")
+async def ocr_words(request: Request, original: bool = False):
+    """사진을 메모리에서만 받아 인식한 글자와 좌표를 반환한다."""
+    if not request.headers.get("content-type", "").startswith("image/"):
+        raise HTTPException(415, "사진 파일을 선택해 주세요.")
+    photo = bytearray()
+    async for chunk in request.stream():
+        if len(photo) + len(chunk) > MAX_OCR_PHOTO_BYTES:
+            raise HTTPException(413, "20MB 이하의 사진을 선택해 주세요.")
+        photo.extend(chunk)
+    if not photo:
+        raise HTTPException(400, "사진이 없습니다.")
+    try:
+        result = await run_in_threadpool(_recognize_words, bytes(photo), original)
+    except (OSError, ValueError):
+        raise HTTPException(422, "사진을 읽지 못했습니다. JPEG 또는 PNG 사진을 선택해 주세요.") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 def _check_engine(engine: str):

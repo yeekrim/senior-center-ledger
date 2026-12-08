@@ -97,7 +97,7 @@ export function reviewPages(pages: Row[][]) {
     if (used < 0) used = remaining.findIndex(({ page }) => (count = overlap(merged, page)) > 0);
     if (used < 0) {
       used = remaining.indexOf(byDate.find(item => remaining.includes(item))!);
-      gaps.push({ 앞페이지: order.at(-1) ?? null, 뒤페이지: remaining[used].index,
+      gaps.push({ 앞페이지: order[order.length - 1] ?? null, 뒤페이지: remaining[used].index,
         기대시작잔액: current, 실제시작잔액: pageOpening(remaining[used].page) });
     }
     const [{ page, index }] = remaining.splice(used, 1);
@@ -111,7 +111,7 @@ export function reviewPages(pages: Row[][]) {
 
 export function settle(rows: Row[], account: string, year: number, half: string,
                        openingBalance?: number | null, decisions: Record<number, Choice> = {}) {
-  if (!Object.hasOwn(accounts, account)) throw new Error('알 수 없는 통장: ' + account);
+  if (!Object.prototype.hasOwnProperty.call(accounts, account)) throw new Error('알 수 없는 통장: ' + account);
   if (half !== '상반기' && half !== '하반기') throw new Error('알 수 없는 반기: ' + half);
   for (const choice of Object.values(decisions)) {
     if (choice !== '수입' && choice !== '차감') throw new Error('알 수 없는 입금 결정');

@@ -9,3 +9,4 @@ backend/security/keys/
 .pytest_cache/
 
 /browser/dist/
+/browser/server-dist/
