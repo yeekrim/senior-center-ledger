@@ -12,8 +12,16 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient  # noqa: E402
 
 import server  # noqa: E402
+from data.noisy_ocr_lines import NOISY_OCR_LINES  # noqa: E402
+from ocr.denoise import normalize_lines  # noqa: E402
+from passbook.lines import parse_lines  # noqa: E402
+from passbook.review import review_transactions  # noqa: E402
 
 client = TestClient(server.app)
+
+
+def _synthetic_review_items():
+    return review_transactions(parse_lines(normalize_lines(NOISY_OCR_LINES)))["items"]
 
 
 def test_index_serves_html():
@@ -30,14 +38,6 @@ def test_index_assets_are_served():
         r = client.get(path)
         assert r.status_code == 200
         assert kind in r.headers["content-type"]
-
-
-def test_demo_review_shape():
-    r = client.get("/api/review")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["summary"]["전체"] == len(body["items"])
-    assert body["계좌"]["은행"] == "신협"
 
 
 def test_post_merges_and_reviews():
@@ -57,9 +57,9 @@ def test_post_rejects_unknown_engine():
     assert r.status_code == 400
 
 
-def test_settlement_from_demo_review():
-    # 데모 검토 데이터(실사진 OCR, 부식비 통장)를 그대로 정산에 넘긴다.
-    items = client.get("/api/review").json()["items"]
+def test_settlement_from_synthetic_review():
+    # 합성 OCR 검토 데이터(부식비 통장)를 그대로 정산에 넘긴다.
+    items = _synthetic_review_items()
     body = {"통장": "부식비", "연도": 2026, "반기": "상반기", "items": items}
     r = client.post("/api/settlement", json=body)
     assert r.status_code == 200
@@ -114,16 +114,16 @@ def test_settlement_rejects_item_without_balance():
 
 
 def test_settlement_rejects_decision_on_non_pending_row():
-    items = client.get("/api/review").json()["items"]
+    items = _synthetic_review_items()
     body = {"통장": "부식비", "연도": 2026, "반기": "상반기", "items": items,
             "결정": {"0": "수입"}}        # 0번은 보조금 입금이다
     r = client.post("/api/settlement", json=body)
     assert r.status_code == 400
 
 
-def test_recheck_matches_demo_review():
+def test_recheck_matches_original_review():
     """고치지 않은 목록을 다시 판정하면 처음 판정과 같아야 한다."""
-    items = client.get("/api/review").json()["items"]
+    items = _synthetic_review_items()
     r = client.post("/api/recheck", json={"items": items, "시작잔액": 0})
     assert r.status_code == 200
     again = r.json()["items"]
@@ -132,7 +132,7 @@ def test_recheck_matches_demo_review():
 
 
 def test_recheck_marks_confirmed_rows():
-    items = client.get("/api/review").json()["items"]
+    items = _synthetic_review_items()
     틀린줄 = next(x["index"] for x in items if x["상태"] != "정상")
     r = client.post("/api/recheck", json={"items": items, "확인함": [틀린줄]})
     assert r.json()["items"][틀린줄]["상태"] == "확인함"

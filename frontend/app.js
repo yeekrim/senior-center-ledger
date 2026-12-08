@@ -1,26 +1,18 @@
-// DATA: 지금 화면이 쓰는 검토 결과(서버가 읽은 사진, 또는 서버의 데모 데이터).
+// DATA: 지금 화면이 쓰는 사진의 검토 결과.
 let DATA = null;
+const localLedger = window.ledgerLocal;
+let readingVersion = 0;
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FLOW = ['upload','reading','review','months'];
 
 let rows = [], history = [], shots = [];
-// OPENING: 첫 거래 직전 잔액(서버가 사진에서 구한다). 결정: 미정 입금 인덱스 -> '수입' | '차감'
+// OPENING: 사진에서 구한 첫 거래 직전 잔액. 결정: 미정 입금 인덱스 -> '수입' | '차감'
 let OPENING = 0, 결정 = {};
 let 여는줄 = null;   // 고치기 칸을 연 줄의 번호
 let 초점 = null;     // 다시 그린 뒤 초점을 줄 곳(선택자). 없으면 초점이 있던 줄의 버튼으로 간다
-// 통장 종류와 보고서 이름은 서버(passbook/classify.py)에서만 정한다. 화면은 받아서 그린다.
+// 통장 종류와 보고서 이름은 사용 중인 정산 엔진에서 받아 그린다.
 let 통장이름 = {};
 
-// 서버의 데모 데이터를 받는다. 서버가 없거나(파일로 연 경우) 실패하면 null을 돌려준다.
-// 확인 · 정산 판정도 서버에서만 하므로, 서버 없이 데모를 띄울 수는 없다.
-async function fetchDemoReview(){
-  try{
-    const res = await fetch('/api/review');
-    if(!res.ok) return null;
-    return await res.json();
-  }catch(_){ return null; }
-}
-// 사진이 실패했을 때 데모 숫자로 바꿔치기하지 않는다. 남의 숫자를 내 통장으로 착각한다.
 // 그래서 {data} 또는 {error}를 돌려주고, 호출한 쪽이 안내한다.
 const 연결오류 = () => location.protocol === 'file:'
   // 파일(index.html)을 직접 열면 '/api/...'가 file:// 경로가 되어 서버에 닿지 않는다.
@@ -29,8 +21,15 @@ const 연결오류 = () => location.protocol === 'file:'
 const 쉬기 = ms => new Promise(r => setTimeout(r, ms));
 const 진행확인간격 = 1500;   // 사진을 읽는 동안 몇 장 읽었는지 서버에 묻는 간격(ms)
 
-// 사진을 작업으로 맡기고, 끝날 때까지 1.5초마다 몇 장 읽었는지 묻는다.
+// 브라우저에서 사진을 읽거나, 기존 API에 작업을 맡겨 진행 상황을 묻는다.
 async function readPhotos(files, onProgress){
+  if(localLedger){
+    try{
+      return {data: await localLedger.readPhotos(files, onProgress)};
+    }catch(_){
+      return {error:'이 기기에서 사진을 읽지 못했습니다. 사진 파일과 연결 상태를 확인한 뒤 다시 시도해 주세요.'};
+    }
+  }
   let res;
   try{
     const form = new FormData();
@@ -58,6 +57,7 @@ async function readPhotos(files, onProgress){
 
 async function postSettlement(body){
   try{
+    if(localLedger) return localLedger.settle(body);
     const res = await fetch('/api/settlement', {method:'POST',
       headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
     if(!res.ok) return null;
@@ -71,24 +71,29 @@ const num = n => n.toLocaleString('ko-KR');
 const ymd = d => `${d.slice(0,4)}.${d.slice(4,6)}.${d.slice(6,8)}`;
 const md  = d => `${+d.slice(4,6)}월 ${+d.slice(6,8)}일`;
 
-// 고친 뒤 다시 판정한다. 잔액오독 · 거래누락 · 확인필요를 가르는 규칙은 서버(passbook/review.py)
-// 한 곳에만 둔다. 화면이 따로 가지면 한쪽만 고쳤을 때 '확인할 곳'이 서로 달라진다.
-// 서버에 닿지 않으면 null — 화면이 혼자 판정해 넘어가지 않는다.
+// 고친 뒤 정산 엔진에서 다시 판정한다. 실패하면 화면에서 확인 완료로 처리하지 않는다.
 async function review(list){
   const body = {시작잔액:OPENING,
     확인함: list.flatMap((r,i) => r.확인됨 ? [i] : []),
     items: list.map(r => ({date:r.date, 적요:r.적요||'', 사용내역:r.사용내역||'',
                            입금:r.입금, 지출:r.지출, 잔액:r.잔액}))};
   try{
-    const res = await fetch('/api/recheck', {method:'POST',
-      headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
-    if(!res.ok) return null;
-    const {items} = await res.json();
+    let result;
+    if(localLedger) result = localLedger.review(body);
+    else {
+      const res = await fetch('/api/recheck', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      if(!res.ok) return null;
+      result = await res.json();
+    }
+    const {items} = result;
     // 날짜 고르기 같은 화면 쪽 표시(새로추가 · 날짜확인 등)는 rows에 있으니 판정만 덧붙인다.
     return items.map((s,i) => ({...list[i], index:i, 상태:s.상태, 기대잔액:s.기대잔액}));
   }catch(_){ return null; }
 }
-const 판정오류 = '거래 확인은 프로그램(서버)이 켜져 있을 때만 할 수 있습니다. 프로그램이 켜져 있는지 확인해 주세요.';
+const 판정오류 = localLedger
+  ? '거래를 다시 확인하지 못했습니다. 입력값을 확인해 주세요.'
+  : '거래 확인은 프로그램(서버)이 켜져 있을 때만 할 수 있습니다. 프로그램이 켜져 있는지 확인해 주세요.';
 // 날짜를 아직 고르지 않은 새 거래도 확인할 곳으로 센다. 날짜가 틀리면 다른 달·반기로 들어간다.
 const 날짜미정 = x => x.새로추가 && !x.날짜확인;
 const 남은확인 = items => items.filter(x => (x.상태!=='정상' && x.상태!=='확인함') || 날짜미정(x)).length;
@@ -117,9 +122,12 @@ const 준비됨 = () => shots.length > 0 && !!picked('account');
 async function 통장목록(){
   let list;
   try{
-    const res = await fetch('/api/accounts');
-    if(!res.ok) throw new Error();
-    list = await res.json();
+    if(localLedger) list = localLedger.accounts();
+    else {
+      const res = await fetch('/api/accounts');
+      if(!res.ok) throw new Error();
+      list = await res.json();
+    }
   }catch(_){
     $('accounts').innerHTML = `<p class="tip error" role="alert" style="margin:0">${연결오류()}</p>`;
     return;
@@ -133,6 +141,7 @@ async function 통장목록(){
 
 function addShots(files){
   [...files].filter(f => f.type.startsWith('image/')).forEach(f => shots.push(f));
+  clearShotPreviews();
   $('shots').innerHTML = shots.map((f,i) =>
     `<figure class="shot"><img alt="올린 사진 ${i+1}" src="${URL.createObjectURL(f)}"><p>${i+1}장</p></figure>`).join('');
   $('start').disabled = !준비됨();
@@ -141,8 +150,12 @@ $('start').onclick = async () => {
   // 읽는 중 화면을 먼저 띄운다 — 실제 OCR은 수십 초~수 분 걸릴 수 있어서,
   // 그동안 화면이 멈춘 것처럼 보이면 안 된다. 서버 응답을 받은 뒤 결과를 재생한다.
   $('uploadError').hidden = true;
+  const version = ++readingVersion;
   enterReading(shots.length);
-  const {data, error} = await readPhotos(shots, 진행표시);
+  const {data, error} = await readPhotos(shots, (done, total) => {
+    if(version === readingVersion) 진행표시(done, total);
+  });
+  if(version !== readingVersion) return;
   const 실패 = error || (!data.items.length &&
     '사진에서 거래를 하나도 읽지 못했습니다. 통장을 펴 놓고 더 가까이, 흔들리지 않게 다시 찍어 주세요.');
   if(실패){
@@ -154,25 +167,23 @@ $('start').onclick = async () => {
   DATA = data;
   playPrinter();
 };
-$('demo').onclick = async () => {
-  // 데모 데이터는 부식비 통장이다
-  const 데모통장 = document.querySelector('input[name=account][value=부식비]');
-  if(!picked('account') && 데모통장) 데모통장.checked = true;
+function clearShotPreviews(){
+  $('shots').querySelectorAll('img').forEach(img => URL.revokeObjectURL(img.src));
+  $('shots').replaceChildren();
+}
+
+function restartUpload(){
+  readingVersion++;
+  shots = [];
+  clearShotPreviews();
+  $('file').value = '';
   $('uploadError').hidden = true;
-  enterReading(1);
-  const data = await fetchDemoReview();
-  if(!data){
-    // 사진을 읽을 때와 같이 안내하고 올리기 화면으로 돌아간다.
-    $('uploadError').textContent = 연결오류();
-    $('uploadError').hidden = false;
-    show('upload');
-    return;
-  }
-  DATA = data;
-  playPrinter();
-};
-$('backUpload').onclick = () => show('upload');
-$('restart').onclick = () => { shots = []; $('shots').innerHTML = ''; $('start').disabled = !준비됨(); show('upload'); };
+  $('start').disabled = true;
+  show('upload');
+}
+
+$('backUpload').onclick = restartUpload;
+$('restart').onclick = restartUpload;
 
 /* ── 2. 읽는 중 (도트 프린터처럼 한 줄씩 찍힌다) ── */
 // 인식을 기다리는 동안 보여줄 화면. 서버 응답이 오기 전에도 바로 뜬다.
@@ -185,7 +196,7 @@ function enterReading(count){
   printer.innerHTML = `<div class="pending"><p id="readProgress" role="status" aria-live="polite">사진 ${count}장을 읽고 있어요. 잠시만 기다려 주세요.</p>
     <div class="progress" aria-hidden="true"><i id="readBar"></i></div></div>`;
 }
-// 서버가 알려 준 진행 상황을 보여준다. 다 읽은 장수만 세므로 첫 장이 끝나기 전에는 0장이다.
+// OCR 엔진이 알려 준 진행 상황을 보여준다. 다 읽은 장수만 세므로 첫 장이 끝나기 전에는 0장이다.
 function 진행표시(읽음, 전체){
   const p = $('readProgress'), bar = $('readBar');
   if(!p || !bar) return;
@@ -208,8 +219,13 @@ function playPrinter(){
     return finishReading();
   }
   let i = 0;
+  const version = readingVersion;
   tasks[0].classList.add('on');
   const timer = setInterval(() => {
+    if(version !== readingVersion){
+      clearInterval(timer);
+      return;
+    }
     if(i < lines.length){
       const d = document.createElement('div');
       d.textContent = lines[i];
@@ -221,7 +237,7 @@ function playPrinter(){
     } else {
       clearInterval(timer);
       tasks.forEach(t => { t.classList.remove('on'); t.classList.add('done'); });
-      setTimeout(finishReading, 450);
+      setTimeout(() => { if(version === readingVersion) finishReading(); }, 450);
     }
   }, 90);
 }
@@ -504,7 +520,7 @@ $('backReview').onclick = () => show('review');
 $('printMonths').onclick = () => window.print();
 
 /* ── 4. 정산하기 ─────────────────────────── */
-// 계산은 서버(passbook/settlement.py) 한 곳에서만 한다. 결정을 바꿀 때마다 다시 묻는다.
+// 미정 입금 결정을 바꿀 때마다 정산 엔진에서 다시 계산한다.
 async function renderSettlement(){
   const items = await review(rows);
   const account = picked('account'), half = picked('half');
@@ -516,7 +532,9 @@ async function renderSettlement(){
                             입금:x.입금, 지출:x.지출, 잔액:x.잔액}))});
   if(!r){
     $('sCallout').classList.remove('done');
-    $('sCalloutText').textContent = '정산은 서버가 켜져 있을 때만 할 수 있습니다.';
+    $('sCalloutText').textContent = localLedger
+      ? '정산하지 못했습니다. 통장과 정산 기간을 확인해 주세요.'
+      : '정산은 서버가 켜져 있을 때만 할 수 있습니다.';
     $('pendingSheet').hidden = true; $('report').hidden = true; $('printMonths').disabled = true;
     return;
   }

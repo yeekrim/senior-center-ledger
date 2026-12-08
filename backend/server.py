@@ -7,7 +7,6 @@
 
   GET  /              프론트엔드(frontend/index.html, 스타일 · 스크립트는 /app.css · /app.js)
   GET  /api/accounts  통장 종류(운영비 · 부식비 · 냉난방비)와 보고서에 적는 이름
-  GET  /api/review    데모 검토 데이터(실제 OCR fixture로 만든 것)
   POST /api/review    통장 사진 여러 장을 올리면 OCR→파싱→병합→검토 결과를 돌려준다
   POST /api/jobs      위와 같은 일을 백그라운드 작업으로 맡기고 작업 번호를 바로 받는다
   GET  /api/jobs/{id} 작업 진행 상황(몇 장 읽었는지)과 끝나면 검토 결과
@@ -27,7 +26,6 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from data.demo import build_review
 from ocr.easyocr_client import warm_up
 import jobs
 from ocr.pipeline import ENGINES
@@ -82,12 +80,6 @@ def app_js():
 def accounts():
     """통장 종류와 보고서에 적는 이름. 화면은 이 목록으로 통장 고르기 버튼을 그린다."""
     return [{"id": key, "이름": info["이름"]} for key, info in ACCOUNTS.items()]
-
-
-@app.get("/api/review")
-def demo_review():
-    """서버 없이도 열리던 데모 데이터를, 이제 서버에서 같은 모양으로 내려준다."""
-    return JSONResponse(build_review())
 
 
 def _check_engine(engine: str):
